@@ -137,9 +137,10 @@ def tick(key, commit8, state, dry=False):
         delta = target - held_qty * prices[sym]
         if abs(delta) < equity * MIN_DELTA_FRAC:
             continue
-        # Stage large entries in two tranches: better average fill, and the
-        # race needs >=10 fills with >=80% tagged orders.
-        tranches = 2 if abs(delta) > equity * 0.06 else 1
+        # predicted.gg caps an order at 10% of the symbol's last-minute
+        # volume, so stage entries in <=$500 tranches. Staging also helps
+        # the race gates: >=10 fills, >=80% tagged orders.
+        tranches = max(1, min(30, int(abs(delta) // 500) + 1))
         for _ in range(tranches):
             part = delta / tranches
             state["seq"] += 1
@@ -169,6 +170,7 @@ def tick(key, commit8, state, dry=False):
             o = accepted.get("order", {})
             print(f"  {order['side']} {sym} {cid} status={o.get('status')} "
                   f"filled={o.get('filled_qty')} avg={o.get('avg_fill_price')}")
+            time.sleep(2)
     return state
 
 
