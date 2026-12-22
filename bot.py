@@ -19,6 +19,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,7 +33,7 @@ RACE_END = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
 SPLIT1_END = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
 GROSS_CAP, PER_SYMBOL_CAP, MIN_SCORE = 0.65, 0.15, 0.10
 PROBE_GROSS = 0.08          # relative-strength probe book in a down tape
-MIN_DELTA_FRAC = 0.008      # ignore rebalances under 0.8% of equity
+MIN_DELTA_FRAC = 0.012      # ignore rebalances under 1.2% of equity (10bp fees)
 
 
 def http_json(url, key=None, payload=None, timeout=30):
@@ -41,8 +42,12 @@ def http_json(url, key=None, payload=None, timeout=30):
         "Accept": "application/json", "Content-Type": "application/json",
         "User-Agent": "cakra-momentum/1.0",
         **({"Authorization": f"Bearer {key}"} if key else {})})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")[:400]
+        raise RuntimeError(f"HTTP {exc.code} {url}: {body}") from exc
 
 
 def candles(symbol):
@@ -155,7 +160,11 @@ def tick(key, commit8, state, dry=False):
             if dry:
                 print("  DRY", order)
                 continue
-            accepted = http_json(f"{API}/v1/orders", key, order)
+            try:
+                accepted = http_json(f"{API}/v1/orders", key, order)
+            except Exception as exc:  # one bad symbol must not stall the book
+                print(f"  order failed {sym} {cid}: {exc}", file=sys.stderr)
+                continue
             state["orders_sent"] = state.get("orders_sent", 0) + 1
             o = accepted.get("order", {})
             print(f"  {order['side']} {sym} {cid} status={o.get('status')} "
